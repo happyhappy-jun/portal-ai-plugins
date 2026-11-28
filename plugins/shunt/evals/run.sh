@@ -68,17 +68,26 @@ run_eval() {
   local hook="$1" name="$2" input="$3" expected="$4" reason="$5" env_json="$6"
   TOTAL=$((TOTAL + 1))
 
-  local result actual
+  local result actual status=0
   if [ -n "$env_json" ] && [ "$env_json" != "null" ]; then
     local env_cmd=""
     while IFS='=' read -r key val; do
       env_cmd="$env_cmd $key=$val"
     done < <(echo "$env_json" | jq -r 'to_entries[] | "\(.key)=\(.value)"')
-    result=$(echo "$input" | env $env_cmd bash "$hook" 2>/dev/null)
+    result=$(echo "$input" | env $env_cmd bash "$hook" 2>/dev/null) || status=$?
   else
-    result=$(echo "$input" | bash "$hook" 2>/dev/null)
+    result=$(echo "$input" | bash "$hook" 2>/dev/null) || status=$?
   fi
-  actual=$(echo "$result" | jq -r '.decision')
+  # Allow means exit 0 with no output: the hook leaves the decision to the host.
+  # Printing {"decision": "allow"} fails Claude Code's hook output validation.
+  if [ "$status" -ne 0 ]; then
+    actual="exit-$status"
+  elif [ -z "$result" ]; then
+    actual="allow"
+  else
+    actual=$(echo "$result" | jq -r '.decision' 2>/dev/null) || actual="invalid-json"
+    [ "$actual" = "allow" ] && actual="explicit-allow"
+  fi
 
   if [ "$actual" = "$expected" ]; then
     printf "  \033[32mPASS\033[0m  %-30s %s\n" "$name" "$reason"
